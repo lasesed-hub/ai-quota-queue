@@ -1,0 +1,28 @@
+# OS / editor
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*~
+.idea/
+.vscode/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# ai-quota-queue local data (never commit personal queues/prompts/usage)
+.ai-quota-queue/
+*.state.json
+state.json
+providers.json
+.env
+.env.*
+*.log
+tool-results/

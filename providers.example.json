@@ -1,0 +1,98 @@
+{
+  "version": 1,
+  "_note": "예시 기본값입니다. 본인 플랜의 실제 분당/시간당/일일 한도와 단가로 수정하세요. 0 또는 null = 해당 한도 없음(무제한). pause_threshold: 이 비율에 닿기 전에 자동 일시정지 (0~1). credit_usd: 1 credit 이 몇 USD 인지 (기본 0.001 = $0.001).",
+  "providers": {
+    "openai": {
+      "label": "OpenAI (예시)",
+      "default_model": "gpt-4o-mini",
+      "limits": {
+        "requests": {
+          "minute": 30,
+          "hour": 600,
+          "day": 3000
+        },
+        "tokens": {
+          "minute": 60000,
+          "hour": 1000000,
+          "day": 10000000
+        }
+      },
+      "pause_threshold": 0.85,
+      "pricing_usd_per_mtok": {
+        "input": 0.15,
+        "output": 0.6
+      },
+      "credit_usd": 0.001,
+      "latency_seconds": 6.0
+    },
+    "anthropic": {
+      "label": "Anthropic (예시)",
+      "default_model": "claude-3-5-haiku",
+      "limits": {
+        "requests": {
+          "minute": 20,
+          "hour": 400,
+          "day": 2000
+        },
+        "tokens": {
+          "minute": 80000,
+          "hour": 1200000,
+          "day": 12000000
+        }
+      },
+      "pause_threshold": 0.85,
+      "pricing_usd_per_mtok": {
+        "input": 0.8,
+        "output": 4.0
+      },
+      "credit_usd": 0.001,
+      "latency_seconds": 8.0
+    },
+    "google": {
+      "label": "Google Gemini (예시 · 무료 티어 감각)",
+      "default_model": "gemini-2.0-flash",
+      "limits": {
+        "requests": {
+          "minute": 15,
+          "hour": 300,
+          "day": 1000
+        },
+        "tokens": {
+          "minute": 60000,
+          "hour": 600000,
+          "day": 3000000
+        }
+      },
+      "pause_threshold": 0.85,
+      "pricing_usd_per_mtok": {
+        "input": 0.1,
+        "output": 0.4
+      },
+      "credit_usd": 0.001,
+      "latency_seconds": 2.0
+    },
+    "ollama": {
+      "label": "Ollama (로컬 · 예시)",
+      "default_model": "llama3.1:8b",
+      "limits": {
+        "requests": {
+          "minute": 60,
+          "hour": 3600,
+          "day": 100000
+        },
+        "tokens": {
+          "minute": 1000000,
+          "hour": 60000000,
+          "day": 1000000000
+        }
+      },
+      "pause_threshold": 0.85,
+      "pricing_usd_per_mtok": {
+        "input": 0.0,
+        "output": 0.0
+      },
+      "credit_usd": 0.001,
+      "latency_seconds": 10.0
+    }
+  }
+}
