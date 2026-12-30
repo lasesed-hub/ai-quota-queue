@@ -490,15 +490,78 @@ class QuotaAndSchedulingTests(TempDirTest):
         self.assertIn("tokens/minute", d.reason)
         self.assertAlmostEqual(d.wait_seconds, 60.0, places=2)
 
-    def test_single_job_bigger_than_limit_waits_for_empty_window(self):
+    def test_single_job_bigger_than_limit_is_rejected_as_oversized(self):
         cfg = make_provider("p", tpm=5000, threshold=0.8)
         st = self._state()
         job = self._job(tokens_in=8000, tokens_out=1000)  # 9000 > 5000
         aqq.record_event(st, "p", 0.0, 1, 1000, kind="job", job_id=1)
         d = aqq.check_quota(st, cfg, job, now=0.0)
         self.assertFalse(d.allowed)
-        self.assertAlmostEqual(d.wait_seconds, 60.0, places=2)
+        self.assertTrue(d.oversized)
+        self.assertEqual(d.wait_seconds, 0.0)  # 기다려도 소용없으므로 대기 시간 없음
         self.assertIn("단일 작업", d.reason)
+        self.assertIn("oversized task", d.reason)
+        self.assertIn("거부", d.reason)
+        self.assertIn("tokens/minute", d.reason)
+
+    def test_oversized_job_rejected_even_when_window_is_empty(self):
+        # 회귀 테스트: 예전에는 사용량 집계 구간이 비어 있으면 한도 초과 단일 작업을 허용했다.
+        cfg = make_provider("p", tpm=5000, threshold=0.8)
+        st = self._state()  # 사용량 이벤트 0건 = 윈도가 완전히 빔
+        job = self._job(tokens_in=4000, tokens_out=2000)  # 6000 > 5000
+        d = aqq.check_quota(st, cfg, job, now=0.0)
+        self.assertFalse(d.allowed)
+        self.assertTrue(d.oversized)
+        self.assertEqual(d.wait_seconds, 0.0)
+        self.assertIn("oversized task", d.reason)
+        self.assertNotIn("대기", d.reason)
+
+    def test_oversized_request_count_rejected(self):
+        cfg = make_provider("p", rpm=4, threshold=0.5)
+        st = self._state()
+        job = self._job(requests=5)  # 요청 5건 > 분당 한도 4
+        d = aqq.check_quota(st, cfg, job, now=0.0)
+        self.assertFalse(d.allowed)
+        self.assertTrue(d.oversized)
+        self.assertEqual(d.wait_seconds, 0.0)
+        self.assertIn("requests/minute", d.reason)
+        self.assertIn("oversized task", d.reason)
+
+    def test_oversized_job_fails_in_run_and_others_continue(self):
+        cfg = make_provider("p", tpm=5000, threshold=0.8, latency=0.0)
+        st = self._state()
+        big = self._job(1, tokens_in=8000, tokens_out=1000)  # 9000 > 5000 → 거부
+        small = self._job(2, tokens_in=1000, tokens_out=500)  # 1500 <= 5000 → 실행
+        st["jobs"].extend([big, small])
+        rep = aqq.execute_queue(st, {"p": cfg}, dry_run=True, start_time=0.0, emit=silent)
+        self.assertEqual(rep["jobs_done"], 1)
+        self.assertEqual(rep["jobs_rejected"], 1)
+        self.assertEqual(rep["total_wait_seconds"], 0.0)
+        self.assertEqual([r["id"] for r in rep["rejected"]], [1])
+        self.assertEqual(st["jobs"][0]["status"], "failed")
+        self.assertIn("oversized task", st["jobs"][0]["error"])
+        self.assertEqual(st["jobs"][1]["status"], "done")
+        self.assertEqual(rep["jobs"][0]["id"], 2)
+        # 사용량 원장에는 실행된 작업(2번) 1건만 기록된다
+        self.assertEqual(len(st["usage"]["p"]), 1)
+        self.assertEqual(st["usage"]["p"][0]["job_id"], 2)
+
+    def test_oversized_job_real_run_does_not_wait_or_sleep(self):
+        cfg = make_provider("p", rpm=2, threshold=0.5, latency=0.0)
+        st = self._state()
+        st["jobs"].append(self._job(1, requests=3))  # 3 > rpm 2 → oversized
+        clock = FakeClock(start=0.0)
+        rep = aqq.execute_queue(
+            st, {"p": cfg}, dry_run=False, start_time=clock.now(),
+            clock_fn=clock.now, sleep_fn=clock.sleep, emit=silent,
+        )
+        self.assertEqual(rep["jobs_done"], 0)
+        self.assertEqual(rep["jobs_rejected"], 1)
+        self.assertEqual(clock.sleeps, [])  # 기다리지 않는다
+        self.assertEqual(st["jobs"][0]["status"], "failed")
+        self.assertIsNone(st["jobs"][0].get("started_at"))
+        self.assertEqual(st["usage"], {})
+        self.assertEqual(rep["stopped_reason"], None)
 
     def test_dry_run_sequential_and_auto_pause(self):
         cfg = make_provider("p", rpm=10, threshold=0.8, latency=0.0)

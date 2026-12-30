@@ -5,7 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B-3776AB?logo=python&logoColor=white)](#-기술-스택)
 [![Dependencies: 0](https://img.shields.io/badge/dependencies-0-brightgreen.svg)](#-기술-스택)
-[![Tests: 71 passing](https://img.shields.io/badge/tests-71%20passing-success.svg)](#-테스트)
+[![Tests: 75 passing](https://img.shields.io/badge/tests-75%20passing-success.svg)](#-테스트)
 
 ---
 
@@ -75,6 +75,7 @@ The **`cost-compare`** command simulates a *parallel burst* (with 429 retry over
 1. **작업 등록(`enqueue`)**: 제목과 예상 비용(`--tokens-in`, `--tokens-out`, `--requests`)·우선순위를 저장합니다.
 2. **토큰 버킷(분당 페이싱)**: 제공자마다 요청·토큰용 버킷을 둡니다. 버킷 용량은 `분당 한도 × pause_threshold × 0.25`, 충전 속도는 `분당 한도 × pause_threshold / 60초` 입니다. 작업이 필요로 하는 양보다 버킷이 비면 그만큼 기다립니다.
 3. **롤링 윈도(분=60초 · 시간=3600초 · 일=86400초)**: 최근 윈도 안의 사용량 합계를 이벤트 원장으로 계산합니다. `사용량 + 이번 작업 > 한도 × pause_threshold` 이면 가장 먼저 만료될 이벤트가 윈도를 빠져나갈 때까지의 시간을 계산해 **AUTO-PAUSE** 합니다.
+   - **oversized task 는 기다리지 않고 거부**: 작업 1건의 요청 수/토큰 수가 어느 하드 한도(분/시간/일)라도 **한도 자체보다 크면**(`작업 비용 > limit`) 윈도가 비어 있어도 그 작업은 한도 안에 들어갈 수 없습니다. 이 경우 대기시키지 않고 즉시 `failed` 로 표시하고 사유(`oversized task — 실행 거부: tokens/minute 9,000 > 한도 5,000 …`)를 `error` 와 실행 리포트의 `rejected`/`jobs_rejected` 에 기록한 뒤 다음 작업으로 넘어갑니다. 해결책은 **작업을 나누거나** `providers.json` 의 한도를 실제 플랜에 맞게 올리는 것입니다.
 4. **동시성 1**: 작업은 한 번에 하나만 실행됩니다. 다음 작업은 이전 작업이 끝난 시각(`finished_at`) 이후에만 시작합니다.
 5. **비용 불변식**: 크레딧은 `입력 토큰 × 입력 단가 + 출력 토큰 × 출력 단가` 로만 계산됩니다. 대기·순서·속도는 이 값을 바꾸지 않습니다.
 
@@ -282,7 +283,7 @@ ai-quota-queue/
 ├── providers.example.json   # 제공자 한도·단가 설정 예시 (예시 기본값)
 ├── tests/
 │   ├── __init__.py
-│   └── test_queue.py        # unittest 자동 테스트 (71개)
+│   └── test_queue.py        # unittest 자동 테스트 (75개)
 ├── README.md                # 한국어 + English
 ├── LICENSE                  # MIT
 └── .gitignore
@@ -307,12 +308,12 @@ python3 -m unittest discover -s tests -v
 python3 -m unittest -v
 ```
 
-테스트 범위(총 **71개**, 전부 통과):
+테스트 범위(총 **75개**, 전부 통과):
 
 - 토큰 버킷 충전·대기 시간·소비·직렬화
 - 제공자 설정 로더·검증(잘못된 JSON/한도/임계치/단가 등)
 - 큐 기본 기능(enqueue 검증, 영속성, 우선순위 정렬, pause/resume/reset)
-- 쿼터 검사(토큰 버킷, 분/일 롤링 윈도, 토큰 분당 한도, 한도 초과 단일 작업)
+- 쿼터 검사(토큰 버킷, 분/일 롤링 윈도, 토큰 분당 한도, 한도 초과 단일 작업(oversized task) 거부 — 빈 윈도 포함)
 - 순차 스케줄링(동시성 1 비겹침, 자동 일시정지, Dry-run 상태 불변, 수동 일시정지, `--limit`, `--max-wait`, 가상 시계 실제 실행, 실패 처리)
 - `cost-compare`(유효 크레딧 동일성 불변식, 429 낭비 계산, `--retry-waste 0`, 무제한·무료 제공자, 입력 검증)
 - CLI 통합 테스트(subprocess: 전체 수명주기, JSON 출력, 전역 옵션 위치, 오류 종료 코드)
@@ -332,6 +333,7 @@ python3 -m unittest -v
 - **API 키를 저장하지 않습니다.** 키가 필요한 호출은 여러분의 실행 스크립트 쪽에서 관리하세요.
 - **한도 수치는 예시입니다.** 제공자 약관·한도는 바뀔 수 있으니 직접 확인해 `providers.json` 을 갱신하세요.
 - **동시성은 항상 1입니다.** 여러 워커가 필요하면 여러 상태 파일(또는 향후 로드맵의 멀티 워커)을 사용해야 합니다.
+- **단일 작업이 하드 한도보다 크면 실행할 수 없습니다.** 이 도구는 그런 작업(oversized task)을 대기시키지 않고 `failed`(실행 거부)로 처리하며, 한도를 몰래 넘겨 실행하지 않습니다. 작업을 나누거나 `providers.json` 한도를 조정하세요.
 - **시계 변경**: 시스템 시계가 뒤로 가면 토큰 버킷은 리필을 건너뛰고, 롤링 윈도는 이벤트 타임스탬프 기준으로 계산됩니다.
 
 ---
@@ -354,6 +356,8 @@ python3 -m unittest -v
 ## English
 
 **ai-quota-queue** is a zero-dependency, single-file **Python 3 CLI queue scheduler** that stops parallel AI calls from burning through your quotas. You register jobs with a priority (`high` / `normal` / `low`) and estimated input/output tokens plus request count. The scheduler runs them **sequentially (concurrency = 1)** and **auto-pauses** whenever a provider's rolling **per-minute / per-hour / per-day** request or token usage would hit `limit × pause_threshold` (default 85%). A per-provider **token bucket** smooths per-minute pacing, while sliding windows enforce the hard rolling limits.
+
+**Oversized jobs are rejected, never waved through**: if a single job's requests or tokens exceed any hard window limit (`task cost > limit`), it could never fit even in an empty window — so `check_quota` returns `allowed=False, oversized=True`, the job is marked `failed` with an `oversized task` reason (`error`, and `rejected`/`jobs_rejected` in the run report), and the queue moves on without waiting. Split the job or raise the limit in `providers.json`.
 
 **The invariant**: model and input/output tokens stay the same, so the **useful credits per deliverable are unchanged** — what sequential throttling eliminates is **wasted 429-retry credits** and their backoff delays.
 
@@ -398,7 +402,7 @@ Every command supports `--json`.
 ### Tests
 
 ```bash
-python3 -m unittest discover -s tests -v   # 71 tests, stdlib only
+python3 -m unittest discover -s tests -v   # 75 tests, stdlib only
 ```
 
 ### Notes

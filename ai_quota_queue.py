@@ -38,7 +38,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
-__version__ = "1.0.0"
+__version__ = "1.0.1"
 
 # ---------------------------------------------------------------------------
 # 상수 & 기본 경로
@@ -576,6 +576,8 @@ class QuotaDecision:
     allowed: bool
     reason: str = ""
     wait_seconds: float = 0.0
+    #: True = 단일 작업 자체가 제공자의 하드 한도(limit)보다 커서 기다려도 실행 불가
+    oversized: bool = False
 
 
 def _soft_minute_limit(limit: Optional[float], threshold: float) -> Optional[float]:
@@ -638,10 +640,13 @@ def check_quota(
 ) -> QuotaDecision:
     """작업 1건을 지금 시작해도 되는지 검사한다.
 
-    검사 3종:
+    검사 4종:
+      0. **oversized task 거부**: 단일 작업의 요청 수/토큰 수가 어느 하드 한도
+         (``limit``)라도 초과하면, 사용량 창이 비어 있어도 기다리는 것으로는 실행할
+         수 없다(창에 아무리 기다려도 한도보다 큰 작업은 들어가지 않는다). 따라서
+         ``allowed=False, oversized=True, wait_seconds=0`` 으로 즉시 거부한다.
       1. 롤링 윈도(분/시간/일) 요청·토큰 사용량이 소프트 기준(한도×pause_threshold)
-         을 넘지 않는가. 작업 1건이 소프트 기준보다 크면 하드 한도까지 허용하고,
-         하드 한도보다 크면 윈도가 빌 때까지 기다린다.
+         을 넘지 않는가. 작업 1건이 소프트 기준보다 크면 하드 한도까지 허용한다.
       2. 분당 토큰 버킷(리필 페이싱)에 작업 비용만큼 여유가 있는가.
 
     하나라도 부족하면 ``allowed=False`` 와 필요한 최대 대기 시간을 돌려준다.
@@ -649,12 +654,39 @@ def check_quota(
     name = cfg["name"]
     threshold = float(cfg["pause_threshold"])
     limits = cfg.get("limits") or {}
-    _ensure_buckets(state, cfg, now)
-    buckets = state["buckets"][name]
-    events = (state.get("usage") or {}).get(name, [])
     now = float(now)
 
     demands = {"requests": float(job["requests"]), "tokens": float(job_total_tokens(job))}
+
+    # 0) oversized task: 단일 작업이 하드 한도 자체보다 크면 빈 창이어도 실행 불가 → 거부.
+    oversized_parts: List[str] = []
+    for resource in RESOURCE_KEYS:
+        demand = demands[resource]
+        res_limits = limits.get(resource) or {}
+        for wname, _ws in WINDOWS:
+            limit = res_limits.get(wname)
+            if not limit:
+                continue
+            if demand > float(limit) + _EPS:
+                oversized_parts.append(
+                    f"{resource}/{wname} {demand:,.0f} > 한도 {float(limit):,.0f}"
+                )
+    if oversized_parts:
+        return QuotaDecision(
+            allowed=False,
+            reason=(
+                "단일 작업이 제공자 한도를 초과(oversized task) → 실행 거부: "
+                + " · ".join(oversized_parts)
+                + " (작업을 나누거나 providers.json 의 한도를 확인하세요)"
+            ),
+            wait_seconds=0.0,
+            oversized=True,
+        )
+
+    _ensure_buckets(state, cfg, now)
+    buckets = state["buckets"][name]
+    events = (state.get("usage") or {}).get(name, [])
+
     waits: List[float] = []
     reasons: List[str] = []
 
@@ -662,23 +694,13 @@ def check_quota(
         demand = demands[resource]
         res_limits = limits.get(resource) or {}
 
-        # 1) 롤링 윈도 (분/시간/일)
+        # 1) 롤링 윈도 (분/시간/일) — demand <= limit 은 위 0)에서 이미 보장된다.
         for wname, ws in WINDOWS:
             limit = res_limits.get(wname)
             if not limit:
                 continue
             used = usage_sum(events, now, ws, resource)
             soft = float(limit) * threshold
-
-            if demand > float(limit) + _EPS:
-                # 단일 작업이 한도 자체보다 큼: 윈도가 완전히 비었을 때만 허용
-                if used > _EPS:
-                    w = required_wait(events, ws, 0.0, demand, now, resource)
-                    waits.append(w)
-                    reasons.append(
-                        f"{resource}/{wname} 단일 작업 {demand:,.0f} > 한도 {limit:,.0f} → 윈도 초기화 대기"
-                    )
-                continue
 
             eff = soft if demand <= soft + _EPS else float(limit)
             if used + demand > eff + _EPS:
@@ -804,10 +826,12 @@ def execute_queue(
         "ended_at": t0,
         "elapsed_seconds": 0.0,
         "jobs_done": 0,
+        "jobs_rejected": 0,
         "jobs_remaining": count_jobs(state, "queued"),
         "credits": 0.0,
         "total_wait_seconds": 0.0,
         "auto_pauses": [],
+        "rejected": [],
         "jobs": [],
         "stopped_reason": None,
     }
@@ -844,6 +868,22 @@ def execute_queue(
             continue
 
         decision = check_quota(state, cfg, job, now)
+        if decision.oversized:
+            # 단일 작업이 하드 한도보다 큼: 창이 비어 있어도 실행할 수 없으므로 재시도·대기 없이 거부한다.
+            job["status"] = "failed"
+            job["error"] = decision.reason
+            job["finished_at"] = now
+            rejected_rec = {
+                "id": int(job["id"]),
+                "title": job.get("title", ""),
+                "provider": cfg["name"],
+                "reason": decision.reason,
+                "at_offset": now - t0,
+            }
+            report["rejected"].append(rejected_rec)
+            report["jobs_rejected"] += 1
+            emit(f"✖ #{job['id']} 거부 (oversized task) — {decision.reason}")
+            continue
         if not decision.allowed:
             wait = max(float(decision.wait_seconds), 1e-6)
             if max_wait is not None and not dry_run and wait > float(max_wait) + _EPS:
@@ -981,6 +1021,11 @@ def execute_queue(
         f"자동 일시정지 {len(report['auto_pauses'])}회 · 총 대기 "
         f"{fmt_duration(report['total_wait_seconds'])} · 경과 {fmt_duration(report['elapsed_seconds'])}"
     )
+    if report["jobs_rejected"]:
+        emit(
+            f"거부된 작업 {report['jobs_rejected']}건 — 단일 작업이 제공자 한도보다 큽니다 "
+            "(작업을 나누거나 providers.json 의 한도를 확인하세요)"
+        )
     if dry_run:
         emit("※ Dry-run은 상태 파일을 변경하지 않았습니다.")
     return report
@@ -1460,6 +1505,8 @@ def format_status(status: Dict[str, Any]) -> str:
                 f"{fmt_int(tok)} tok  {str(j.get('status')):<6}  {credits:<12} "
                 f"{j.get('title', '')}"
             )
+            if j.get("status") == "failed" and j.get("error"):
+                lines.append(f"        ✖ {j.get('error')}")
     else:
         lines.append("  (등록된 작업 없음)")
 
