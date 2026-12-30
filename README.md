@@ -7,6 +7,20 @@
 [![Dependencies: 0](https://img.shields.io/badge/dependencies-0-brightgreen.svg)](#-기술-스택)
 [![Tests: 75 passing](https://img.shields.io/badge/tests-75%20passing-success.svg)](#-테스트)
 
+*A zero-dependency CLI queue scheduler that stops parallel AI calls from burning through your quota — it auto-pauses near the limit, then runs jobs sequentially (concurrency = 1).*
+
+**핵심 3줄 · Key features**
+- 우선순위 작업 큐 — 예상 입력/출력 토큰·요청 수를 등록하면 `high → normal → low` 순으로 처리
+- 분/시간/일 롤링 윈도 + 토큰 버킷 — 한도 임박 시 자동 일시정지 → 한도 회복 후 동시성 1 순차 실행
+- `cost-compare` — 병렬 폭식(429 재시도 낭비)과 순차 조절을 같은 조건에서 시뮬레이션해 결과물당 유효 크레딧 동일성 검증
+
+**복붙 퀵스타트 · Quick start (30초)**
+```bash
+git clone https://github.com/lasesed-hub/ai-quota-queue.git && cd ai-quota-queue
+python3 ai_quota_queue.py enqueue "demo job" --provider openai --tokens-in 1500 --tokens-out 600
+python3 ai_quota_queue.py run --dry-run   # 상태 파일 변경 없이 시뮬레이션 → 실제 실행: run
+```
+
 ---
 
 ## 한눈에 보기 (한국어)
@@ -410,3 +424,24 @@ python3 -m unittest discover -s tests -v   # 75 tests, stdlib only
 - This tool does **not** call AI APIs. It is a scheduler and usage ledger; wire your own invocation script to it.
 - No API keys, no network calls, no telemetry. State is local JSON (`0600`), ignored by `.gitignore` via `.ai-quota-queue/`.
 - License: [MIT](LICENSE).
+
+
+---
+
+## 🧰 More tools from @lasesed-hub
+
+무의존성(MIT) AI 생산성 툴 시리즈입니다. 하나가 도움이 됐다면 다른 툴도 둘러보고 ⭐를 눌러 주세요 — 해외 사용자를 위해 모든 README는 영문 + 한국어입니다.
+
+| Repo | What it does |
+|---|---|
+| [benefit-radar-kr](https://github.com/lasesed-hub/benefit-radar-kr) | Korean birthday perks, welfare programs & free contest deadlines in one PWA — [live demo](https://lasesed-hub.github.io/benefit-radar-kr/) |
+| [multi-ai-hub](https://github.com/lasesed-hub/multi-ai-hub) | Quota, task log & prompt handoff hub for ChatGPT / Claude / Gemini / Ollama (CLI + local dashboard) |
+| [handoff-at-14](https://github.com/lasesed-hub/handoff-at-14) | Writes a ready-to-paste `HANDOFF.md` when your AI budget hits 14% (Claude Code skill + CLI) |
+| [ai-quota-queue](https://github.com/lasesed-hub/ai-quota-queue) **(this repo)** | Auto-pause → sequential queue scheduler that stops parallel AI calls from burning quota |
+| [thermal-governor-ai](https://github.com/lasesed-hub/thermal-governor-ai) | CPU/GPU thermal guardian: warn → throttle → pause → auto-resume (dry-run by default) |
+| [ps-agent-runner](https://github.com/lasesed-hub/ps-agent-runner) | Guarded PowerShell batch runner for isolated environments (dry-run by default) |
+| [human-ai-desk](https://github.com/lasesed-hub/human-ai-desk) | Emergency input-lock killswitch + human desk ↔ AI workspace separation launcher & HUD |
+| [hallu-guard-testbed](https://github.com/lasesed-hub/hallu-guard-testbed) | Hallucination taxonomy, zero-trust claim verifier, replay detection, rollback & freeze |
+| [path-anchor-a](https://github.com/lasesed-hub/path-anchor-a) | Freezes project paths into `WORKSPACE_MAP.md` once so AI sessions stop hunting folders |
+
+If one of these saves you time, a ⭐ on the repo helps others find it.
